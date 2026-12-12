@@ -1,0 +1,7 @@
+*.pdf  binary
+*.pptx binary
+*.png  binary
+*.jpg  binary
+*.webp binary
+*.svg  -text
+*.gif  binary
