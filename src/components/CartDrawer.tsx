@@ -238,16 +238,18 @@ function Checkout({ lines, subtotal, onBack, adminProducts }: { lines: CartLine[
           dateTime: new Date().toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short' }),
         }
 
-        // Save the order (Supabase when configured; this never blocks or fails checkout)
-        await addOrder(order)
+        // Save the order via the trusted server function (prices recomputed server-side).
+        // Returns the authoritative order id. Never blocks or fails checkout.
+        const serverRef = await addOrder(order, lines.map((l) => ({ id: l.productId, qty: l.qty })))
+        order.orderId = serverRef
 
         // Send emails (non-blocking)
         sendCustomerEmail(order).catch(() => {})
         sendAdminEmail(order).catch(() => {})
 
         // Open WhatsApp
-        window.open(waLink(buildMessage(lines, subtotal, adminProducts, c, ref)), '_blank', 'noopener')
-        sessionStorage.setItem('nh-last-ref', ref)
+        window.open(waLink(buildMessage(lines, subtotal, adminProducts, c, serverRef)), '_blank', 'noopener')
+        sessionStorage.setItem('nh-last-ref', serverRef)
         clear()
         setStep('done')
         setSending(false)

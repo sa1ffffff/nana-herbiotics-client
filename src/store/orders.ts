@@ -52,8 +52,14 @@ function fromRow(row: Record<string, unknown>): Order {
 interface OrdersState {
   orders: Order[]
   status: 'idle' | 'loading' | 'ready' | 'error'
-  /** Saves the order (Supabase when configured, otherwise this browser only). Never throws: a failed save still lets checkout continue to WhatsApp. */
-  addOrder: (o: Order) => Promise<void>
+  /**
+   * Records the order through the trusted `place_order` DB function, which prices
+   * it server-side from the real catalogue — the client's totals are never trusted.
+   * Pass the raw cart items (id + qty); contact details come from the order object.
+   * Returns the authoritative order id. Never throws: a failed save still lets
+   * checkout continue to WhatsApp (cached locally only).
+   */
+  addOrder: (o: Order, items: { id: string; qty: number }[]) => Promise<string>
   /** Loads every order. Requires an admin session when Supabase is configured. */
   load: () => Promise<void>
 }
@@ -61,32 +67,35 @@ interface OrdersState {
 export const useOrders = create<OrdersState>((set, get) => ({
   orders: [],
   status: 'idle',
-  addOrder: async (o) => {
+  addOrder: async (o, items) => {
     if (!SUPABASE_CONFIGURED) {
       const next = [o, ...readLocal()]
       writeLocal(next)
       set({ orders: next })
-      return
+      return o.orderId
     }
     try {
       const sb = await supabase()
-      const { error } = await sb.from('orders').insert({
-        order_id: o.orderId,
-        customer_name: o.customerName,
-        customer_email: o.customerEmail,
-        customer_phone: o.customerPhone,
-        products: o.products,
-        subtotal: o.subtotal,
-        delivery: o.delivery,
-        total: o.total,
-        city: o.city,
-        address: o.address,
-        notes: o.notes || null,
+      // The server recomputes subtotal/delivery/total from the real catalogue and
+      // ignores any price/total the browser might send. We hand it only id + qty.
+      const { data, error } = await sb.rpc('place_order', {
+        p_items: items.map((i) => ({ id: i.id, qty: i.qty })),
+        p_customer: {
+          name: o.customerName,
+          email: o.customerEmail,
+          phone: o.customerPhone,
+          city: o.city,
+          address: o.address,
+          notes: o.notes || null,
+        },
       })
       if (error) throw error
+      // place_order returns { order_id, subtotal, delivery, total } — all server-computed.
+      return (data as { order_id?: string } | null)?.order_id || o.orderId
     } catch (err) {
       console.error('[orders] could not save order to Supabase; it is only on this device:', err)
       writeLocal([o, ...readLocal()])
+      return o.orderId
     }
   },
   load: async () => {
